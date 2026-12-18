@@ -416,20 +416,7 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
         }
         case ":authority": {
             if (coyoteRequest.serverName().isNull()) {
-                int i;
-                try {
-                    i = Host.parse(value);
-                } catch (IllegalArgumentException iae) {
-                    // Host value invalid
-                    throw new HpackException(sm.getString("stream.header.invalid",
-                            getConnectionId(), getIdAsString(), ":authority", value));
-                }
-                if (i > -1) {
-                    coyoteRequest.serverName().setString(value.substring(0, i));
-                    coyoteRequest.setServerPort(Integer.parseInt(value.substring(i + 1)));
-                } else {
-                    coyoteRequest.serverName().setString(value);
-                }
+                parseAuthority(value, ":authority");
             } else {
                 throw new HpackException(sm.getString("stream.header.duplicate",
                         getConnectionId(), getIdAsString(), ":authority" ));
@@ -447,6 +434,13 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
             cookieHeader.append(value);
             break;
         }
+        case "host": {
+            if (headerState != HEADER_STATE_TRAILER && coyoteRequest.serverName().isNull()) {
+                // No :authority header. Use the host header as the authority.
+                parseAuthority(value, "host");
+            }
+        }
+        //$FALL-THROUGH$
         default: {
             if (headerState == HEADER_STATE_TRAILER &&
                     !handler.getProtocol().isTrailerHeaderAllowed(name)) {
@@ -472,6 +466,30 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
     }
 
 
+    private void parseAuthority(String value, String headerName) throws HpackException {
+        int i;
+        try {
+            i = Host.parse(value);
+        } catch (IllegalArgumentException iae) {
+            // Host value invalid
+            throw new HpackException(sm.getString("stream.header.invalid",
+                    getConnectionId(), getIdAsString(), headerName, value));
+        }
+        if (i > -1) {
+            coyoteRequest.serverName().setString(value.substring(0, i));
+            coyoteRequest.setServerPort(Integer.parseInt(value.substring(i + 1)));
+        } else {
+            coyoteRequest.serverName().setString(value);
+        }
+        // Match host name with SNI if required
+        if (!handler.getProtocol().getHttp11Protocol().checkSni(handler.getSniHostName(),
+                coyoteRequest.serverName().getString())) {
+            throw new HpackException(sm.getString("stream.host.sni", getConnectionId(), getIdAsString(),
+                    value, handler.getSniHostName()));
+        }
+    }
+
+
     @Override
     public void setHeaderException(StreamException streamException) {
         if (headerException == null) {
@@ -492,7 +510,7 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
 
     final boolean receivedEndOfHeaders() throws ConnectionException {
         if (coyoteRequest.method().isNull() || coyoteRequest.scheme().isNull() ||
-                coyoteRequest.requestURI().isNull()) {
+                coyoteRequest.requestURI().isNull() || coyoteRequest.serverName().isNull()) {
             throw new ConnectionException(sm.getString("stream.header.required",
                     getConnectionId(), getIdAsString()), Http2Error.PROTOCOL_ERROR);
         }
