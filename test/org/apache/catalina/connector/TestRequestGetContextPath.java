@@ -256,6 +256,22 @@ public class TestRequestGetContextPath {
     }
 
 
+    /*
+     * A long run of '/' must not create a candidate for every '/' in the run (each candidate is decoded and
+     * normalized).
+     */
+    @Test(timeout = 10000)
+    public void testGetContextPathLongSlashRun() {
+        StringBuilder sb = new StringBuilder("/examples");
+        for (int i = 0; i < 20000; i++) {
+            sb.append('/');
+        }
+        sb.append("a/../../examples");
+        String expected = sb.toString();
+        doTestGetContextPathEncoded("/examples", expected + "/foo", expected);
+    }
+
+
     private static void doTestGetContextPathEncoded(String canonicalContextPath, String requestUri, String expected,
             String encodedSolidusHandling) {
         Connector connector = new Connector();
